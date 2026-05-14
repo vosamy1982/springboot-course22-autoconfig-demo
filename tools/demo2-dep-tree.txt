@@ -1,0 +1,48 @@
+================================================================================
+  课件22 § 3.3 starter 依赖管理 - 教师演示用预生成依赖树
+================================================================================
+
+教师课堂操作：在 Demo 工程根目录执行
+    mvn dependency:tree
+
+结果（节选 + 教师批注）：
+
+[INFO] com.hbnu:springboot-course22-autoconfig-demo:jar:1.0.0
+[INFO] +- org.springframework.boot:spring-boot-starter-web:jar:3.3.5:compile
+[INFO] |  +- org.springframework.boot:spring-boot-starter:jar:3.3.5:compile
+[INFO] |  |  +- org.springframework.boot:spring-boot:jar:3.3.5:compile
+[INFO] |  |  +- org.springframework.boot:spring-boot-autoconfigure:jar:3.3.5:compile    ← ★ 自动配置核心 jar，含 AutoConfiguration.imports
+[INFO] |  |  +- org.springframework.boot:spring-boot-starter-logging:jar:3.3.5:compile
+[INFO] |  |  |  +- ch.qos.logback:logback-classic:jar:1.5.11:compile
+[INFO] |  |  |  +- org.apache.logging.log4j:log4j-to-slf4j:jar:2.23.1:compile
+[INFO] |  |  |  \- org.slf4j:jul-to-slf4j:jar:2.0.16:compile
+[INFO] |  |  +- jakarta.annotation:jakarta.annotation-api:jar:2.1.1:compile
+[INFO] |  |  \- org.yaml:snakeyaml:jar:2.2:compile
+[INFO] |  +- org.springframework.boot:spring-boot-starter-json:jar:3.3.5:compile
+[INFO] |  |  +- com.fasterxml.jackson.core:jackson-databind:jar:2.17.2:compile         ← ★ Jackson 版本由 SB BOM 锁定
+[INFO] |  |  +- com.fasterxml.jackson.datatype:jackson-datatype-jdk8:jar:2.17.2:compile
+[INFO] |  |  +- com.fasterxml.jackson.datatype:jackson-datatype-jsr310:jar:2.17.2:compile
+[INFO] |  |  \- com.fasterxml.jackson.module:jackson-module-parameter-names:jar:2.17.2:compile
+[INFO] |  +- org.springframework.boot:spring-boot-starter-tomcat:jar:3.3.5:compile     ← ★ 内嵌 Tomcat 由 starter 间接引入
+[INFO] |  |  +- org.apache.tomcat.embed:tomcat-embed-core:jar:10.1.31:compile
+[INFO] |  |  +- org.apache.tomcat.embed:tomcat-embed-el:jar:10.1.31:compile
+[INFO] |  |  \- org.apache.tomcat.embed:tomcat-embed-websocket:jar:10.1.31:compile
+[INFO] |  +- org.springframework:spring-web:jar:6.1.14:compile
+[INFO] |  \- org.springframework:spring-webmvc:jar:6.1.14:compile                      ← ★ Spring MVC 仍是底层 Web 引擎
+
+================================================================================
+  教师课堂讲解要点
+================================================================================
+
+1. pom.xml 只写了 1 个 starter，依赖树却出现 15+ 个 jar —— 这就是 starter 的本质：
+   "协调好版本的依赖集合"。
+
+2. **所有第三方库版本号在 pom 里都没写**，但依赖树里全有具体版本（如 jackson-databind:2.17.2）。
+   原因：spring-boot-starter-parent 通过 dependencyManagement (BOM) 锁定了几百个库的版本。
+   升级 SB 主版本 = 升级整个生态版本。
+
+3. **Tomcat 不是你引入的**，是 spring-boot-starter-web 内部依赖了 spring-boot-starter-tomcat。
+   要换 Jetty / Undertow 只需 exclusion + 引入对应 starter（课件22-1 § 3.4 末尾示例）。
+
+4. 注意 spring-boot-autoconfigure.jar —— 它内部 META-INF/spring/ 下的 AutoConfiguration.imports
+   就是课件22-2 § 3.3 讲的"100+ 自动配置类清单"。可以用解压工具打开 jar 验证。

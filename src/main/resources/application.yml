@@ -1,0 +1,14 @@
+# 课件22 Spring Boot 起步与自动配置原理 - 教师演示工程 application.yml
+
+# 开启 --debug 报告：启动时会在控制台打印 CONDITIONS EVALUATION REPORT
+# 教学时建议先注释掉，跑通基础演示后再打开看自动配置匹配报告
+debug: true
+
+myapp:
+  feature:
+    # 案例 4 演示开关 —— 改 true/false 重启观察 /demo4/feature 输出
+    # 也观察 CONDITIONS EVALUATION REPORT 中 Demo4FeatureService 的匹配状态
+    enabled: false
+
+server:
+  port: 8080

@@ -1,0 +1,375 @@
+# 课件22：Spring Boot 起步与自动配置原理（第1课时）
+
+## 一、课程信息
+- **课件编号**：22-1
+- **主题**：从 SSM 到 Spring Boot——starter + 内嵌 Tomcat 让你 5 分钟跑起一个项目
+- **时长**：1课时（45分钟）
+- **重点**：Spring Boot 第一个项目的搭建、starter 依赖管理机制、内嵌 Tomcat 的运行方式
+- **难点**：理解 starter 不是"新东西"，而是"对 SSM 那一坨 pom 的整理打包"
+
+## 二、教学目标
+学完本讲，你应该能够：
+1. 说清楚 SSM 项目搭建的三个老痛点，以及 Spring Boot 是怎么把它们消灭的
+2. 用 spring-boot-starter-parent + spring-boot-starter-web 搭起第一个 SB 项目并跑通
+3. 解释 starter 的本质：一组"协调好版本的依赖集合"，并能查阅常用 starter 列表
+4. 理解"jar 即应用"——内嵌 Tomcat 的工作方式以及它替代 war 部署的价值
+
+## 三、教学内容
+
+### 3.1 桥接：21-2 留下的"懒人包"承诺（5分钟）
+
+同学们，欢迎进入 Spring Boot 课程。
+
+回到课件21-2 的最后一段——我们刚做完一个完整的 SSM 员工管理项目，我说过一句话：
+
+> **Spring Boot 不是 SSM 的替代品，是 SSM 的"懒人包"——它"约定优于配置"，但底层引擎完全是我们这门课讲的那套。**
+
+今天这节课，就是来兑现这个承诺。
+
+先帮你回忆一下，搭一个 SSM 项目你要干哪些事。打开课件21 那个 cases-21-ssm-demo 工程，光启动前的准备工作就有：
+
+| 编号 | SSM 时代要做的事 | 痛点 |
+|------|-----------------|------|
+| ① | pom.xml 里手动声明 spring-context、spring-webmvc、spring-jdbc、mybatis、mybatis-spring、jackson、druid、mysql-connector-j、jakarta.servlet-api、hibernate-validator…一长串依赖，**版本号还要自己挑** | 一个版本不对就启动不了；Spring 6 + MyBatis 3.4 配 mybatis-spring 2.x 直接报错 |
+| ② | 写 RootConfig + WebMvcConfig + DataSourceConfig + MyBatisConfig + WebInitializer 五个配置类 | 五个文件互相 @Import，新人一看就懵 |
+| ③ | 项目打成 war 包，丢到外部 Tomcat 的 webapps/ 下，启动 Tomcat 才能跑 | 改一行代码 → mvn package → 拷 war → 重启 Tomcat，反复横跳 |
+
+光是搭项目就够掉一把头发。**真正写业务**之前要踩这么多坑——这就是 Spring Boot 想解决的问题。
+
+我们今天要做的事情很具体：用 Spring Boot **5 分钟**搭起一个能跑的 Web 项目，然后回头看它把上面三个痛点是怎么消灭的。
+
+### 3.2 第一个 Spring Boot 项目：5 分钟跑通（15分钟）
+
+#### 第一步：pom.xml——就两个依赖
+
+新建一个 Maven 项目，pom.xml 关键部分：
+
+```xml
+<!-- ① 继承 spring-boot-starter-parent：版本管理的总管家 -->
+<parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.3.5</version>
+    <relativePath/>
+</parent>
+
+<dependencies>
+    <!-- ② 一个 starter 搞定 Web 开发全家桶 -->
+    <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+</dependencies>
+
+<build>
+    <plugins>
+        <plugin>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-maven-plugin</artifactId>
+        </plugin>
+    </plugins>
+</build>
+```
+
+来看看变化——同学们对比一下课件21 那 200 行 pom.xml：
+
+| 痛点 | SSM 写法 | Spring Boot 写法 |
+|------|----------|------------------|
+| 依赖列表 | 11 个 dependency，每个都写 version | **1 个 starter，零 version** |
+| 版本对齐 | 自己查兼容矩阵 | 父 POM 全帮你定好 |
+| Servlet API 范围 | 要写 `<scope>provided</scope>` | starter 里已配 |
+
+注意——**所有依赖都没写版本号**！为什么？因为 spring-boot-starter-parent **替你定好了**。这一点下一节会拆开讲。
+
+#### 第二步：主类——一个文件搞定启动
+
+```java
+package com.example.demo;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication       // ← 这一个注解等于 SSM 时代三个配置类
+public class DemoApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(DemoApplication.class, args);
+    }
+}
+```
+
+就这。回想 SSM 时代——你要写 RootConfig、WebMvcConfig、WebInitializer 三个类才能启动。现在 **3 行代码替代了 50 行配置**。
+
+`@SpringBootApplication` 到底是什么、为什么这么神奇？这是下一节课的核心问题。今天先把它当"魔法注解"用着。
+
+#### 第三步：Controller——和 SSM 一模一样
+
+```java
+package com.example.demo.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class HelloController {
+
+    @GetMapping("/hello")
+    public String hello() {
+        return "Hello, Spring Boot!";
+    }
+}
+```
+
+注意——**Controller 写法完全没变**。@RestController、@GetMapping 这些都是 SpringMVC 课件 12 学过的注解。**Spring Boot 没有发明新的 Web 框架**，它跑的还是 Spring MVC。
+
+这是一个非常重要的认知：**Spring Boot ≠ 新框架**。它是"用更好的方式启动和配置 Spring 全家桶的工具"。你之前学的 @Controller、@RequestMapping、@RequestBody、@Valid、HandlerInterceptor、@ControllerAdvice——**一个都没废掉，全部继续用**。
+
+#### 第四步：启动——右键 run 就行
+
+打开 IDE，找到 DemoApplication 类的 main 方法，右键 → Run。
+
+控制台输出：
+
+```
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v3.3.5)
+
+INFO  ... : Starting DemoApplication using Java 17
+INFO  ... : Tomcat initialized with port 8080 (http)
+INFO  ... : Started DemoApplication in 1.234 seconds
+```
+
+注意第二行——**"Tomcat initialized with port 8080"**。Tomcat 已经起来了。我们没装 Tomcat、没配 Tomcat、没部署任何 war 包——它**自己就起来了**。
+
+打开浏览器访问 `http://localhost:8080/hello`：
+
+```
+Hello, Spring Boot!
+```
+
+**整个项目从零到能用，5 分钟。**
+
+回过头看 SSM 时代我们要做的——配 web.xml、装 Tomcat、配置 Tomcat 部署路径、mvn package 打 war、拷贝 war、重启 Tomcat——一套下来 30 分钟起步，新人第一次配怎么都得一小时。
+
+那这 5 分钟里 Spring Boot 到底替我们干了什么？它怎么知道要起 Tomcat、要扫描 Controller、要响应 8080 端口？这背后两个关键机制——**starter** 和 **自动配置**——我们一个一个拆。
+
+### 3.3 starter 机制：依赖管理革命（15分钟）
+
+#### 一个 starter 里到底有什么
+
+我们写了 `spring-boot-starter-web`，就一行依赖。打开 IDE 的 Maven 依赖树，会发现这一个依赖底下挂了**一大坨**：
+
+```
+spring-boot-starter-web
+├── spring-boot-starter
+│   ├── spring-boot
+│   ├── spring-boot-autoconfigure
+│   ├── spring-boot-starter-logging
+│   │   └── logback-classic
+│   └── jakarta.annotation-api
+├── spring-boot-starter-json
+│   ├── jackson-databind
+│   ├── jackson-datatype-jdk8
+│   └── jackson-datatype-jsr310
+├── spring-boot-starter-tomcat
+│   ├── tomcat-embed-core
+│   ├── tomcat-embed-el
+│   └── tomcat-embed-websocket
+├── spring-web
+└── spring-webmvc
+```
+
+数一数——一行依赖背后实际引入了 **15 个 jar 包**。如果是 SSM 时代，这 15 个 jar 你要在 pom.xml 里手动写 15 个 dependency，每个还要挑兼容版本。
+
+**starter 的本质**：一组"协调好版本的依赖集合"。它不是新技术，是把"相关依赖打包成一个小盒子"——你引一个 starter，等于说"我要做 Web 开发，请把所有需要的东西帮我备齐"。
+
+#### spring-boot-starter-parent：版本管理总管家
+
+那为什么我们 pom.xml 里**所有依赖都没写 version**？因为我们继承了 `spring-boot-starter-parent`：
+
+```xml
+<parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.3.5</version>
+</parent>
+```
+
+它内部通过 `<dependencyManagement>` 锁定了**几百个**第三方库的版本——Spring 各模块、Jackson、Tomcat、HikariCP、MyBatis、各种 starter——版本之间**互相经过严格测试**。
+
+```mermaid
+flowchart TD
+    A["你写：spring-boot-starter-web<br/>（无版本号）"] --> B["spring-boot-starter-parent 查表<br/>spring-boot-starter-web @ 3.3.5 → 用 3.3.5"]
+    B --> C["传递依赖：jackson-databind<br/>（也无版本号）"]
+    C --> D["spring-boot-starter-parent 再查表<br/>jackson-databind 在 3.3.5 时代用 2.17.x → 用 2.17.2"]
+    D --> E[所有版本自动对齐]
+```
+
+这套机制叫 **BOM (Bill of Materials)**——物料清单。你只需要选一个 Spring Boot 版本（比如 3.3.5），它**对应的所有第三方库版本**就都定好了。
+
+**收益**：
+- 升级 Spring Boot 版本 = 升级整个生态版本，一行版本号搞定
+- 永远不用查兼容矩阵
+- 团队新人 clone 项目立刻能跑，不会因为本地 Maven 仓库版本不同而出问题
+
+#### 常用 starter 速查表
+
+| starter | 用途 | 等价的 SSM 依赖 |
+|---------|------|----------------|
+| spring-boot-starter | 核心（日志、配置） | spring-context + logback |
+| spring-boot-starter-web | Web 开发 | spring-webmvc + jackson + tomcat-embed |
+| spring-boot-starter-jdbc | JDBC + HikariCP 数据源 | spring-jdbc + 自配数据源 |
+| spring-boot-starter-data-jpa | JPA + Hibernate | hibernate-core + spring-orm |
+| spring-boot-starter-validation | Bean Validation | hibernate-validator |
+| spring-boot-starter-aop | AOP | spring-aop + aspectjweaver |
+| spring-boot-starter-test | 测试（JUnit + Mockito + AssertJ） | 一堆测试库 |
+| spring-boot-starter-actuator | 运维端点 | 无（这是 SB 独有） |
+| **mybatis-spring-boot-starter** | MyBatis 整合 | mybatis + mybatis-spring + spring-jdbc |
+
+注意最后一个——**mybatis-spring-boot-starter**——它的命名顺序和前面不一样！
+
+#### 命名约定：官方 vs 第三方
+
+| 命名格式 | 来源 | 例子 |
+|----------|------|------|
+| `spring-boot-starter-xxx` | **官方** Spring Boot 团队 | spring-boot-starter-web |
+| `xxx-spring-boot-starter` | **第三方** | mybatis-spring-boot-starter、druid-spring-boot-starter |
+
+这是一个不成文的约定：官方的放前面（spring-boot 是品牌），第三方的放后面（自己的名字优先）。看 starter 名字就能判断"这是 Spring 官方提供的，还是 MyBatis/阿里提供的"。
+
+#### 一个常见疑问：starter 是必须的吗？
+
+**不是**。starter 只是"打包好的依赖盒子"——你完全可以不用 starter，自己一个个写 dependency，效果一样。但没人这么干，因为版本对齐太麻烦。
+
+**实际项目里 90% 的依赖通过 starter 引入，10% 的特殊场景（比如某个偏门库）单独引**。
+
+starter 解决了"依赖怎么进来"的问题。但还有一个魔法——**为什么 main 方法跑起来 Tomcat 就有了？** 这就是接下来的内嵌 Tomcat。
+
+### 3.4 内嵌 Tomcat：jar 即应用（7分钟）
+
+#### 传统部署 vs 内嵌部署
+
+回想 SSM 时代你怎么部署项目：
+
+```
+   ① mvn package → 生成 myapp.war
+   ② 找一台装好 Tomcat 的机器
+   ③ 把 war 拷到 Tomcat/webapps/
+   ④ 启动 Tomcat
+   ⑤ 访问 http://server:8080/myapp/api/...
+```
+
+Tomcat 是**外部容器**，war 是**部署到容器里**的应用。一台机器多个项目就 webapps/ 下塞多个 war。
+
+Spring Boot 反过来——**Tomcat 内嵌在你的 jar 里**：
+
+```
+   ① mvn package → 生成 myapp.jar（里面已经包含 Tomcat）
+   ② java -jar myapp.jar
+   ③ 访问 http://server:8080/api/...
+```
+
+部署变成了"运行一个普通 Java 程序"。
+
+#### 实测：打 jar 包跑起来
+
+```bash
+mvn clean package
+ls target/
+# → demo-0.0.1-SNAPSHOT.jar (大约 20MB)
+
+java -jar target/demo-0.0.1-SNAPSHOT.jar
+# → 启动日志和 IDE 里运行一模一样
+# → http://localhost:8080/hello 照样能访问
+```
+
+打开这个 jar 看看（`unzip -l`）——里面有：
+- 你的 .class 文件
+- 所有依赖 jar（包括 tomcat-embed-core.jar）
+- META-INF/MANIFEST.MF 里写明 Main-Class
+
+这种 jar 业内叫 **fat jar / uber jar**——把所有依赖打进一个文件。
+
+#### SpringApplication.run 干了什么
+
+`SpringApplication.run(DemoApplication.class, args)` 这一行背后做了一长串事：
+
+```
+   ① 创建 ApplicationContext（Spring 容器）
+   ② 加载所有 @Configuration 类
+   ③ 触发"自动配置"机制（下节课的主角）
+   ④ 启动内嵌 Tomcat / Jetty / Undertow（取决于哪个 starter）
+   ⑤ 把 DispatcherServlet 注册到 Tomcat
+   ⑥ 扫描 @Controller、@RestController，注册到 HandlerMapping
+   ⑦ 应用就绪，监听 8080 端口
+```
+
+**SSM 时代第①~⑥步全是你手写的**——RootConfig 加载 Bean、WebInitializer 注册 DispatcherServlet、@ComponentScan 扫描包。Spring Boot 现在替你全做了。
+
+#### 内嵌 Tomcat 的优势
+
+| 维度 | 传统 war 部署 | 内嵌 Tomcat |
+|------|---------------|-------------|
+| 部署单元 | war + 外部 Tomcat | 单个 fat jar |
+| Tomcat 版本 | 由运维控制（可能旧）| 由项目锁定（version 跟随 SB） |
+| 启动 | start tomcat → 部署 war | java -jar 一条命令 |
+| Docker 镜像 | 基础镜像 + Tomcat + war | 基础镜像 + jar，更小更纯净 |
+| CI/CD | 复杂多步 | 简单直观 |
+| 同机多项目 | webapps/ 下并存 | 多端口启动多 jar |
+
+**云原生时代 jar 是绝对主流**。一台机器跑多个 SB 应用？docker run 多个容器即可。运维能轻松搞定的事，没必要把项目们塞到一个 Tomcat 里互相影响。
+
+#### 还能换 Web 容器吗
+
+可以——把 spring-boot-starter-web 里的 Tomcat 排除，换成 Jetty 或 Undertow：
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-web</artifactId>
+    <exclusions>
+        <exclusion>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-tomcat</artifactId>
+        </exclusion>
+    </exclusions>
+</dependency>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-jetty</artifactId>
+</dependency>
+```
+
+代码一行不用改。**这就是抽象的力量**——Spring Boot 通过 ServletWebServerFactory 把容器抽象成插件。绝大多数项目用默认 Tomcat 就够了，知道有这条路就行。
+
+### 3.5 小结与预告（5分钟）
+
+**今天的重点**：
+
+| 主题 | 关键结论 |
+|------|----------|
+| SSM 痛点 | pom 一坨、配置类一堆、war 部署慢——SB 解决的就是这三件事 |
+| 第一个项目 | spring-boot-starter-parent + spring-boot-starter-web + @SpringBootApplication，5 分钟跑通 |
+| starter 本质 | "协调好版本的依赖集合"——不是新技术，是依赖打包 |
+| spring-boot-starter-parent | BOM 物料清单，统一管理几百个第三方库版本 |
+| 命名约定 | spring-boot-starter-xxx 官方；xxx-spring-boot-starter 第三方 |
+| 内嵌 Tomcat | jar 即应用，java -jar 启动——告别 war 部署 |
+| Spring Boot ≠ 新框架 | 跑的还是 Spring MVC，所有 SpringMVC 课件的注解照常用 |
+
+**SSM vs Spring Boot 全景对比**：
+
+| 维度 | SSM 时代 | Spring Boot 时代 |
+|------|---------|------------------|
+| pom | 手动写 11 个依赖 + 版本 | 1~3 个 starter，零版本 |
+| 配置 | 5 个 Java Config 类 | 1 个 @SpringBootApplication |
+| 部署 | war + 外部 Tomcat | fat jar + java -jar |
+| 启动时间 | mvn package 慢 | IDE 右键 run 立刻起 |
+| 版本对齐 | 自己查兼容矩阵 | 父 POM 全锁好 |
+
+**下节课预告**：今天我们见到了 Spring Boot 的"魔法"——`@SpringBootApplication` 一个注解就让 Tomcat 起来了、Controller 被扫描了、JSON 序列化能用了。**这背后到底发生了什么？** 下节课我们拆开 `@SpringBootApplication`，看它是怎么由 `@EnableAutoConfiguration` + `@ConfigurationPropertiesScan` + 一系列 `@Conditional` 注解一步步把魔法变出来的——**理解了自动配置原理，你就理解了 Spring Boot 的全部**。

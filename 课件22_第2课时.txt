@@ -1,0 +1,420 @@
+# 课件22：Spring Boot 起步与自动配置原理（第2课时）
+
+## 一、课程信息
+- **课件编号**：22-2
+- **主题**：自动配置魔法揭秘——@SpringBootApplication 到底干了什么
+- **时长**：1课时（45分钟）
+- **重点**：@SpringBootApplication 三个组合注解的职责，自动配置的加载流程，@Conditional 家族
+- **难点**：spring.factories → AutoConfiguration.imports 的演进，"按需装配"是怎么实现的
+
+## 二、教学目标
+学完本讲，你应该能够：
+1. 拆开 @SpringBootApplication，说清楚它由哪三个注解组合而成、各自做什么
+2. 描述 @EnableAutoConfiguration 的完整加载流程：从 SpringFactoriesLoader 到 AutoConfiguration.imports
+3. 区分 @ConditionalOnClass / @ConditionalOnMissingBean / @ConditionalOnProperty 的触发时机
+4. 自己读懂一个常见自动配置类（如 DispatcherServletAutoConfiguration），不再把"自动配置"当魔法
+
+## 三、教学内容
+
+### 3.1 上节遗留：DispatcherServlet 是谁注册的（5分钟）
+
+同学们，回到上节课那个跑起来的 5 分钟 Demo——你访问 `http://localhost:8080/hello` 时，请求是怎么跑到 `HelloController.hello()` 的？
+
+回想 SpringMVC 课件 11 学的九步流程：
+
+```
+   HTTP 请求 → DispatcherServlet → HandlerMapping → HandlerAdapter → Controller
+```
+
+第一站是 **DispatcherServlet**。SSM 时代你怎么注册它的？打开课件18 的 WebInitializer：
+
+```java
+public class WebInitializer extends AbstractAnnotationConfigDispatcherServletInitializer {
+    @Override protected Class<?>[] getRootConfigClasses()    { return new Class[]{RootConfig.class}; }
+    @Override protected Class<?>[] getServletConfigClasses() { return new Class[]{WebMvcConfig.class}; }
+    @Override protected String[] getServletMappings()        { return new String[]{"/"}; }
+}
+```
+
+是你**亲手写了一个类**让 Tomcat 注册 DispatcherServlet。
+
+但上节课的 SB Demo 里**根本没有 WebInitializer**！只有一个 main 方法和一个 Controller。**那 DispatcherServlet 是谁注册的？谁开了 8080 端口？谁告诉 Spring "去扫描 Controller"？**
+
+答案就是那个看起来人畜无害的 `@SpringBootApplication`。
+
+```java
+@SpringBootApplication       // ← 它做的事比你想象的多得多
+public class DemoApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(DemoApplication.class, args);
+    }
+}
+```
+
+今天我们就把这个注解**彻底拆开**——看它内部到底是什么，是怎么实现"零配置启动一个完整 Web 应用"的。
+
+### 3.2 @SpringBootApplication 拆开看（10分钟）
+
+#### 三个组合注解
+
+按住 Ctrl 点进 `@SpringBootApplication` 的源码：
+
+```java
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Documented
+@Inherited
+@SpringBootConfiguration                    // ← ①
+@EnableAutoConfiguration                    // ← ②
+@ComponentScan(...)                          // ← ③
+public @interface SpringBootApplication { ... }
+```
+
+**它本身是一个组合注解**——把三个核心注解合并成一个。我们逐个拆。
+
+#### ① @SpringBootConfiguration
+
+进一步看 @SpringBootConfiguration：
+
+```java
+@Configuration
+public @interface SpringBootConfiguration { }
+```
+
+就是 `@Configuration` 的别名。**作用：声明 DemoApplication 类是一个配置类**——和 SSM 里 RootConfig、WebMvcConfig 上加的 @Configuration 完全一样。
+
+为什么叫 SpringBootConfiguration 而不直接用 Configuration？只是为了给 Spring Boot 一个"打标签"的机会——某些自动配置类需要识别"这是 SB 项目的根配置"。日常用的时候你可以**就把它理解为 @Configuration**。
+
+#### ② @EnableAutoConfiguration（核心中的核心）
+
+这个是**整个 Spring Boot 魔法的引擎**。它一启用，Spring Boot 就会去扫描 classpath，按规则把成百上千个"自动配置类"加进来。**3.3 节会专门拆这个**。
+
+#### ③ @ComponentScan
+
+```java
+@ComponentScan(excludeFilters = { @Filter(...), @Filter(...) })
+```
+
+和 SSM 里的 `@ComponentScan` 一样——扫描 @Controller、@Service、@Repository、@Component 标注的类，注册成 Bean。
+
+**默认扫描包**：当前类所在的包及其子包。
+
+这就是为什么主类必须放在**项目最外层包**：
+
+```
+   com.example.demo               ← DemoApplication 在这里
+   ├── controller/                 ← 子包：被扫到 ✓
+   ├── service/                    ← 子包：被扫到 ✓
+   └── repository/                 ← 子包：被扫到 ✓
+
+   com.other.something             ← 不在 com.example.demo 下：扫不到 ✗
+```
+
+新人最常见的"为什么我的 Controller 没注册"问题，**90% 是包结构问题**——把主类放错地方了。
+
+#### 三个注解的协作图
+
+```mermaid
+flowchart TD
+    Root["@SpringBootApplication<br/>三件套合一"]
+    Root --> A["① @SpringBootConfiguration<br/>DemoApplication 本身就是配置类"]
+    Root --> B["② @EnableAutoConfiguration<br/>扫 classpath → 自动装一堆 Bean<br/><i>替你做了 SSM 时代的所有 Java Config</i>"]
+    Root --> C["③ @ComponentScan<br/>扫描你写的 @Controller/@Service<br/><i>你的业务代码被发现</i>"]
+```
+
+第三个最直观——它扫的是**你写的代码**。第一个是个标识。**真正神奇的是第二个**——它怎么知道要装 DispatcherServlet？怎么知道 classpath 里有 Tomcat 就启 Tomcat？
+
+### 3.3 @EnableAutoConfiguration 工作流程（15分钟）
+
+#### 入口：@Import + AutoConfigurationImportSelector
+
+按住 Ctrl 点进 `@EnableAutoConfiguration`：
+
+```java
+@AutoConfigurationPackage
+@Import(AutoConfigurationImportSelector.class)       // ← 关键
+public @interface EnableAutoConfiguration { }
+```
+
+`@Import` 把一个名叫 **AutoConfigurationImportSelector** 的类引入。这个类干的事，**是 Spring Boot 整个魔法的核心**：
+
+```mermaid
+flowchart TD
+    A[启动时] --> B["AutoConfigurationImportSelector.selectImports()"]
+    B --> C["去 classpath 下找文件<br/>META-INF/spring/<br/>org.springframework.boot.autoconfigure.<br/>AutoConfiguration.imports"]
+    C --> D["文件里写了一长串自动配置类的全限定名<br/>（一行一个）"]
+    D --> E[把这些类全部当作 @Configuration<br/>加载到 Spring 容器]
+    E --> F["每个自动配置类内部用<br/>@Conditional 判断 我该不该生效"]
+    F --> G[生效的配置类创建 Bean<br/>装进容器]
+```
+
+**简化版口诀**：**"找清单 → 读条件 → 装 Bean"**。
+
+#### AutoConfiguration.imports 长啥样
+
+打开 spring-boot-autoconfigure-3.3.5.jar，找到这个文件：
+
+```
+META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
+```
+
+里面是一长串类全限定名，截取前几行：
+
+```
+org.springframework.boot.autoconfigure.aop.AopAutoConfiguration
+org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration
+org.springframework.boot.autoconfigure.gson.GsonAutoConfiguration
+org.springframework.boot.autoconfigure.h2.H2ConsoleAutoConfiguration
+org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration
+org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration
+org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration
+... 一共 100+ 个
+```
+
+**这就是魔法的来源**——Spring Boot 启动时会把这 100 多个配置类**全部加载**，然后让每个类自己用 `@Conditional` 判断"在当前环境下我该不该激活"。
+
+不需要你写一行 @Bean——你的 classpath 里有 spring-webmvc.jar，WebMvcAutoConfiguration 就生效；有 mysql-connector-j，DataSourceAutoConfiguration 就准备好；什么都没有，所有相关配置就静默不动。
+
+#### 历史背景：spring.factories → AutoConfiguration.imports
+
+这是面试常考的细节——**Spring Boot 2.7 之前**用的是另一个文件：
+
+```
+META-INF/spring.factories
+```
+
+格式是 properties 形式：
+
+```properties
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+    org.springframework.boot.autoconfigure.aop.AopAutoConfiguration,\
+    org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration,\
+    ...
+```
+
+Spring Boot 2.7 起开始**双轨支持**，3.0 起 `AutoConfiguration.imports` 成为推荐方式，未来 spring.factories 中的自动配置部分会被废弃（其它 factories 用法仍保留）。
+
+| 版本 | 自动配置清单文件 |
+|------|------------------|
+| Spring Boot 2.6 及以前 | `META-INF/spring.factories` |
+| Spring Boot 2.7 / 3.x | `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` |
+
+**为什么要改？** spring.factories 是 properties 格式，单行很长、用 `\` 续行，可读性差；新文件一行一个类名，简洁。仅此而已——**机制完全一样**，只是文件位置和格式改了。
+
+记住这个改动——**面试官最爱问"Spring Boot 自动配置是怎么实现的"，能答出"2.7 之前看 spring.factories，2.7 之后看 AutoConfiguration.imports，由 SpringFactoriesLoader/ImportCandidates 加载"，就比 80% 的候选人专业**。
+
+#### 实战：看一眼 DispatcherServletAutoConfiguration
+
+回到上节课遗留的问题——DispatcherServlet 是谁注册的？答案就在这个类里。简化版源码：
+
+```java
+@AutoConfiguration                                    // 等价于 @Configuration，专门标自动配置
+@ConditionalOnWebApplication(type = SERVLET)         // ← 条件①：只在 Servlet 环境生效
+@ConditionalOnClass(DispatcherServlet.class)         // ← 条件②：classpath 必须有 DispatcherServlet 类
+@AutoConfigureAfter(ServletWebServerFactoryAutoConfiguration.class)
+public class DispatcherServletAutoConfiguration {
+
+    @Bean(name = DEFAULT_DISPATCHER_SERVLET_BEAN_NAME)
+    @ConditionalOnBean(value = DispatcherServletPath.class)
+    public DispatcherServlet dispatcherServlet(WebMvcProperties props) {
+        DispatcherServlet ds = new DispatcherServlet();
+        // ...各种属性配置...
+        return ds;
+    }
+}
+```
+
+读懂这段代码——**整个 Spring Boot 的设计哲学就在你眼前**：
+
+| 行 | 含义 |
+|----|------|
+| `@ConditionalOnWebApplication(type=SERVLET)` | "我只在 Servlet 应用里生效——如果是响应式 Web 应用就跳过" |
+| `@ConditionalOnClass(DispatcherServlet.class)` | "classpath 里必须有 DispatcherServlet 这个类——没有 spring-webmvc 就不要装我" |
+| `@Bean public DispatcherServlet ...` | "创建并注册一个 DispatcherServlet Bean" |
+
+**所以你引了 spring-boot-starter-web → 它依赖 spring-webmvc → classpath 有 DispatcherServlet 类 → 这个自动配置类的两个条件都满足 → DispatcherServlet Bean 被创建 → Spring Boot 把它注册到内嵌 Tomcat → 你的 8080 就响应请求了。**
+
+整条链路你**没写任何代码**。
+
+#### 完整的"魔法链路图"
+
+```mermaid
+flowchart TD
+    A["你的代码：@SpringBootApplication"] -->|含 @EnableAutoConfiguration| B["@Import(AutoConfigurationImportSelector.class)"]
+    B -->|加载| C["META-INF/spring/...AutoConfiguration.imports"]
+    C -->|"文件里 100+ 个配置类全限定名"| D[每个 XxxAutoConfiguration 类被加载]
+    D -->|内部 @Conditional 判断| E{条件满足？}
+    E -->|是| F[创建 Bean]
+    E -->|否| G[跳过 视而不见]
+    F --> H[装入 Spring 容器]
+    H --> I[你的 Controller 通过 @Autowired 用上了]
+```
+
+**理解了这张图，你就理解了 Spring Boot 90% 的魔法。剩下 10% 是 @Conditional 家族的细节。**
+
+### 3.4 @Conditional 家族（10分钟）
+
+@Conditional 系列注解是"按需装配"的关键——决定一个 @Bean 该不该生效。常见的 5 个：
+
+| 注解 | 触发条件 | 典型用途 |
+|------|----------|----------|
+| @ConditionalOnClass | classpath 里**有**指定类 | "有 mysql 驱动就配数据源" |
+| @ConditionalOnMissingClass | classpath 里**没有**指定类 | 反向条件 |
+| @ConditionalOnBean | 容器里**已有**指定 Bean | "DataSource 存在才配 SqlSessionFactory" |
+| @ConditionalOnMissingBean | 容器里**没有**指定 Bean | **最常用**——"用户没自定义就用默认" |
+| @ConditionalOnProperty | 配置文件里某个 key 满足条件 | "配 cache.enabled=true 才开缓存" |
+
+#### @ConditionalOnMissingBean：用户友好的最佳实践
+
+这个最关键——它是 Spring Boot **"默认行为可被用户覆盖"**的实现机制。
+
+举个例子，JacksonAutoConfiguration 简化源码：
+
+```java
+@AutoConfiguration
+@ConditionalOnClass(ObjectMapper.class)
+public class JacksonAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean         // ← 关键
+    public ObjectMapper jacksonObjectMapper() {
+        return new ObjectMapper();    // 默认配置
+    }
+}
+```
+
+这段代码的语义是：**"如果用户没有自己定义 ObjectMapper，我给你装一个默认的；如果用户自己定义了，我退让"**。
+
+所以你想自定义？写一个 @Bean 就行：
+
+```java
+@Configuration
+public class JsonConfig {
+    @Bean
+    public ObjectMapper objectMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
+        mapper.registerModule(new JavaTimeModule());
+        return mapper;
+    }
+}
+```
+
+Spring Boot 启动时——容器里已经有你定义的 ObjectMapper 了——`@ConditionalOnMissingBean` 不满足——自动配置类不创建默认的——**你的版本胜出**。
+
+这就是 Spring Boot **"约定优于配置但不剥夺自定义权"**的实现方式。**真正优秀的框架就该长这样**。
+
+#### @ConditionalOnProperty：配置驱动的开关
+
+```java
+@AutoConfiguration
+@ConditionalOnProperty(name = "myapp.cache.enabled", havingValue = "true", matchIfMissing = false)
+public class MyCacheAutoConfiguration {
+    @Bean
+    public CacheManager cacheManager() { ... }
+}
+```
+
+意思是："只有 application.yml 里配了 `myapp.cache.enabled: true` 才生效"。
+
+`matchIfMissing` 参数：
+- `true`：配置不存在时也算满足（默认开启）
+- `false`：配置不存在时不满足（默认关闭）
+
+这是 Spring Boot 大量"开关式功能"的实现方式——比如 Actuator 的端点开关、SQL 日志开关等等。
+
+#### 实战：写一个自己的 @Conditional
+
+设想需求："如果 classpath 有 Redis 客户端 lettuce，就装一个 RedisTemplate；没有就别装"。
+
+```java
+@Configuration
+@ConditionalOnClass(name = "io.lettuce.core.RedisClient")    // 字符串方式声明类，避免编译期硬依赖
+public class MyRedisAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RedisTemplate<String, Object> redisTemplate() {
+        // ... 创建 RedisTemplate
+    }
+}
+```
+
+引了 lettuce → 这个类生效 → RedisTemplate 装上；没引 → 整个类跳过，零异常。
+
+**自定义 starter 的核心套路**就是这样——把 @AutoConfiguration + @Conditional + @ConfigurationProperties 组合起来，写一个 `xxx-spring-boot-starter`，发到 Maven 仓库，别人引依赖就能用。课件 22 的内容到这里基本够用，自定义 starter 是进阶专题。
+
+#### 调试工具：怎么知道哪些自动配置生效了
+
+Spring Boot 提供了一个调试参数：
+
+```bash
+java -jar myapp.jar --debug
+```
+
+或者在 application.properties：
+
+```properties
+debug=true
+```
+
+启动时控制台会打印一份 **Auto-Configuration Report**：
+
+```
+============================
+CONDITIONS EVALUATION REPORT
+============================
+
+Positive matches:    ← 这些自动配置生效了
+-----------------
+DispatcherServletAutoConfiguration matched:
+   - @ConditionalOnClass found required class 'org.springframework.web.servlet.DispatcherServlet'
+   - @ConditionalOnWebApplication (required) found StandardServletEnvironment
+   ...
+
+Negative matches:    ← 这些跳过了
+-----------------
+RedisAutoConfiguration:
+   Did not match:
+   - @ConditionalOnClass did not find required class 'org.springframework.data.redis.core.RedisOperations'
+   ...
+```
+
+**这是排查"为什么我的 XX 没生效"问题的神器**——一看 Negative matches，立刻知道是哪个 @Conditional 没满足，是少了 jar 包还是少了配置。
+
+### 3.5 小结与预告（5分钟）
+
+**今天的重点**：
+
+| 主题 | 关键结论 |
+|------|----------|
+| @SpringBootApplication = 三合一 | @SpringBootConfiguration + @EnableAutoConfiguration + @ComponentScan |
+| @SpringBootConfiguration | 等价 @Configuration，标识"我是配置类" |
+| @ComponentScan 默认范围 | 主类所在包及其子包——主类必须放在最外层 |
+| @EnableAutoConfiguration | 通过 @Import → AutoConfigurationImportSelector → 加载 100+ 自动配置类 |
+| 加载清单文件 | SB 2.7+：`META-INF/spring/...AutoConfiguration.imports`；2.6-：`META-INF/spring.factories` |
+| @Conditional 五兄弟 | OnClass / OnMissingClass / OnBean / OnMissingBean / OnProperty |
+| @ConditionalOnMissingBean | 实现"默认值可被用户覆盖"的关键机制 |
+| --debug | 启动时打印自动配置评估报告，排查神器 |
+
+**Spring Boot 全景认知**：
+
+| SSM 时代你做的事 | Spring Boot 时代谁做的 |
+|----------------|-----------------------|
+| 写 RootConfig 加载 Bean | @ComponentScan 自动扫描 |
+| 写 WebMvcConfig | WebMvcAutoConfiguration |
+| 注册 DispatcherServlet | DispatcherServletAutoConfiguration |
+| 配 DataSource | DataSourceAutoConfiguration（引了 jdbc starter 就生效） |
+| 配 SqlSessionFactory | MyBatisAutoConfiguration（引了 mybatis starter 就生效） |
+| 注册拦截器 | 你写的 WebMvcConfigurer 仍然有效 |
+
+总结：**全部"装配"工作 → Spring Boot + starter 全做了；你只写"业务"和"差异化配置" → 开发效率提升 10 倍**。
+
+**两节课串起来回顾**：
+- 上节课：会用——5 分钟跑通第一个 SB 项目，理解 starter 和内嵌 Tomcat
+- 这节课：知道为什么——拆开 @SpringBootApplication，明白魔法的实现机制
+
+**理解了自动配置原理，你看 Spring Boot 就不会觉得是黑盒了**。后面我们整合 MyBatis、Redis、Cache，每个 starter 背后都是同一个套路——找到对应的 AutoConfiguration 类，看它的 @Conditional 条件，看它创建了哪些 Bean，**所有"魔法"都会变成"原来如此"**。
+
+**下节课预告**：自动配置好用，但每个项目都有差异化需求——数据库地址、端口号、业务参数。这些"环境相关"的值不能写死在代码里。下次课我们讲 **application.yml + @ConfigurationProperties + Profile** 三件套——这是 SSM 课件 18 多环境配置的"升级版"，写法更优雅、能力更强大。SB 项目的"配置体系"完整地铺开给你看。
